@@ -40,6 +40,20 @@
   .msg{padding:14px;border-radius:12px;background:#fff;border:1px solid #e2e8f0;font-size:15px;line-height:1.6;white-space:pre-wrap;margin-top:12px}
   .msg.ok{color:#2e7d32;border-color:#b7e0bd}.msg.ng{color:#c0392b;border-color:#f3c9c2}
   .notice{background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:18px;box-shadow:0 1px 3px rgba(0,0,0,.05)}
+  /* 承認待ち一覧：カードと、押した時の小窓 */
+  .apv-count{font-size:16px;margin:0 0 12px}.apv-count b{font-size:22px;color:#D9381E}
+  .apv-card{background:#fff;border:2px solid #cbd5e1;border-radius:14px;padding:14px 16px;margin-bottom:12px;box-shadow:0 1px 3px rgba(0,0,0,.05)}
+  .apv-card[data-i]{cursor:pointer}.apv-tap{margin-top:10px;text-align:right;font-weight:700;color:#1565c0;font-size:15px}
+  .apv-res{font-weight:700;font-size:17px;margin-bottom:4px}
+  .apv-card.done-ok{background:#e6f4e7;border-color:#2e7d32}.done-ok .apv-res{color:#2e7d32}
+  .apv-card.done-ng{background:#fdeae7;border-color:#c0392b}.done-ng .apv-res{color:#c0392b}
+  .apv-card.done-rt{background:#e8f1fb;border-color:#1565c0}.done-rt .apv-res{color:#1565c0}
+  .apv-card.done-gone{background:#f1f5f9;border-color:#cbd5e1;color:#5a6572}
+  .apv-qa{font-size:14px;margin-top:8px;padding:8px 10px;background:#f8fafc;border-left:4px solid #1565c0;border-radius:6px;white-space:pre-wrap}
+  .apv-ov{position:fixed;left:0;top:0;right:0;bottom:0;background:rgba(15,23,42,.55);display:flex;align-items:flex-end;justify-content:center;z-index:50}
+  .apv-modal{background:#fff;width:100%;max-width:560px;max-height:88vh;overflow:auto;border-radius:18px 18px 0 0;padding:18px 16px 22px;box-sizing:border-box}
+  .apv-modal button{margin-top:10px}.apv-modal .apv-sub{background:#fff;color:#5a6572;border:1px solid #cbd5e1}
+  .apv-list{font-size:15px;line-height:1.7;max-height:40vh;overflow:auto;margin-bottom:6px}
   /* 当月の打刻状況：月の切替と出勤簿（A4縦1枚・印刷/PDF用） */
   .mnav{display:flex;gap:8px;align-items:center;margin:0 0 12px}
   .mnav button{width:auto;flex:0 0 auto;font-size:14px;padding:9px 14px;margin:0;background:#fff;color:#1565c0;border:1px solid #cbd5e1}
@@ -479,79 +493,120 @@
     if(act==='edit-ok'){ var nt=document.getElementById('f-newtime'); submitFixOp('edit',p.logId,p.type,nt?nt.value:''); return; }
   }
 
-  // 承認待ち一覧（承認する方）：自分が承認する番の申請を一覧し、選んだ分をまとめて承認する
-  var apvList=[], apvBusy=false, apvArmed=false, apvDone=[];
+  // 承認待ち一覧（承認する方）：カードを押す → 内容を見て 承認／却下／差し戻し → 結果はそのカードの場所に残る
+  //   LINEのトークでは結果がいちばん下に出て、どれを承認したか分からなくなるため、承認はこの画面で行う。
+  var apvList=[], apvBusy=false, apvOpen=-1, apvNgArmed=false, apvRtOpen=false, apvBulkOpen=false, apvModalMsg='';
+  var APV_RES={ok:{cls:'done-ok',icon:'✅',word:'承認しました'},ng:{cls:'done-ng',icon:'❌',word:'却下しました'},rt:{cls:'done-rt',icon:'↩',word:'差し戻しました（回答待ち）'},gone:{cls:'done-gone',icon:'—',word:'ほかで処理済みです'}};
   function loadApprovals(){
     app.innerHTML='<p class="sub">読み込み中…</p>';
     postJson({api:'myapprovals',idToken:idToken}).then(function(d){
       if(d&&d.needAuth){renderNeedAuth(d);return;}
-      apvList=((d&&d.list)||[]).map(function(x){ x.sel=true; return x; }); apvArmed=false; renderApprovals();
+      apvList=((d&&d.list)||[]).map(function(x){ x.res=null; return x; }); apvOpen=-1; apvBulkOpen=false; renderApprovals();
     }).catch(function(e){app.innerHTML='<p class="sub">読み込みに失敗しました。再読み込みしてください。<br>'+esc(e)+'</p>';});
   }
+  function apvPending(){ return apvList.filter(function(x){return !x.res;}); }
+  function apvDetail(x){
+    return '<div style="font-weight:700;font-size:17px">'+esc(x.name)+' さん'+(x.club?'<span class="note">　'+esc(x.club)+'</span>':'')+'</div>'+
+      '<div style="font-size:16px;margin-top:4px">'+esc(mmdd(x.date))+'　'+esc(x.what)+'</div>'+
+      (x.reason?'<div style="font-size:14px;margin-top:6px">理由：'+esc(x.reason)+'</div>':'')+
+      (x.qa?'<div class="apv-qa">'+esc(x.qa)+'</div>':'')+
+      '<div class="note" style="margin-top:6px">'+esc(x.stageName)+(x.at?'　申請 '+esc(x.at):'')+'</div>';
+  }
   function renderApprovals(){
-    var n=apvList.filter(function(x){return x.sel;}).length;
-    var h='<h1>✅ 承認待ち一覧</h1><p class="sub">あなたの承認を待っている申請です（申請の古い順）。内容を確かめて、承認するものにチェックを付けてください。</p>';
-    if(apvDone.length){
-      var okN=apvDone.filter(function(r){return r.ok;}).length, ng=apvDone.filter(function(r){return !r.ok;});
-      h+='<div class="msg '+(ng.length?'ng':'ok')+'" style="margin-bottom:16px">✅ '+okN+'件を承認しました。'+(ng.length?'<br>⚠️ 承認できなかった申請が '+ng.length+'件あります：<br>'+ng.map(function(r){return '・'+esc(r.msg);}).join('<br>'):'')+'</div>';
-    }
+    var pend=apvPending(), doneN=apvList.length-pend.length;
+    var h='<h1>✅ 承認待ち一覧</h1><p class="sub">カードを押すと、内容を見て 承認・却下・差し戻し ができます。押した結果は、そのカードの場所に残ります。</p>';
     if(!apvList.length){
       h+='<div class="club"><span class="none">承認待ちの申請はありません。</span></div>';
     }else{
-      h+='<div class="club" style="margin-bottom:12px"><b>'+apvList.length+'件</b>　<a href="#" id="a-all">すべて選ぶ</a>　／　<a href="#" id="a-none">すべて外す</a></div>';
+      h+='<div class="apv-count">のこり <b>'+pend.length+'</b>件'+(doneN?'　／　済み '+doneN+'件':'')+'</div>';
       apvList.forEach(function(x,i){
-        h+='<label class="club" style="display:flex;gap:12px;align-items:flex-start;margin-bottom:10px;cursor:pointer">'+
-          '<input type="checkbox" data-i="'+i+'"'+(x.sel?' checked':'')+' style="width:24px;height:24px;margin-top:2px;flex:none">'+
-          '<span style="flex:1"><span style="font-weight:700">'+esc(x.name)+' さん</span>'+(x.club?'<span class="note">　'+esc(x.club)+'</span>':'')+
-          '<br>'+esc(mmdd(x.date))+'　'+esc(x.what)+
-          (x.reason?'<br><span style="font-size:14px">理由：'+esc(x.reason)+'</span>':'')+
-          '<br><span class="note">'+esc(x.stageName)+(x.at?'　申請 '+esc(x.at):'')+'</span></span></label>';
+        if(x.res){
+          var r=APV_RES[x.res.kind]||APV_RES.gone;
+          h+='<div class="apv-card '+r.cls+'"><div class="apv-res">'+r.icon+' '+esc(r.word)+'</div>'+
+             '<div style="font-weight:700">'+esc(x.name)+' さん</div><div style="font-size:14px">'+esc(mmdd(x.date))+'　'+esc(x.what)+'</div></div>';
+        }else{
+          h+='<div class="apv-card" data-i="'+i+'" role="button" tabindex="0">'+apvDetail(x)+'<div class="apv-tap">押して 承認・却下・差し戻し ›</div></div>';
+        }
       });
-      h+='<button id="a-go"'+(n?'':' disabled')+(apvArmed?' style="background:#2e7d32"':'')+'>'+(apvArmed?'もう一度押すと、'+n+'件を承認します':'選んだ '+n+'件を承認する')+'</button>'+
-         '<div id="a-msg" class="msg" style="display:none;margin-top:12px"></div>'+
-         '<p class="note">※却下・差し戻し（質問する）は、LINEに届いている承認カードのボタンから、1件ずつ行ってください。ここで承認した申請のカードのボタンは、無効になります。</p>';
+      if(!pend.length) h+='<div class="msg ok" style="margin-bottom:12px">✅ あなたの承認待ちは、すべて済みました。</div>';
+      if(pend.length>=2) h+='<button id="a-bulk" style="background:#fff;color:#2e7d32;border:2px solid #2e7d32">のこり '+pend.length+'件を、まとめて承認する</button>';
+      if(doneN) h+='<p class="note">※済みのカードは、この画面を閉じるか読み込み直すと消えます。あとから見る時は、事務局用ブックの「承認の履歴」をご覧ください。</p>';
     }
     h+='<a class="card" href="'+VIEW_HTML+'?view=shinsei" style="text-decoration:none;margin-top:16px"><span class="cn">各種申請へ戻る</span><span class="ca">›</span></a>';
+    h+=apvModalHtml();
     app.innerHTML=h;
-    var boxes=app.querySelectorAll('input[type=checkbox]');
-    for(var i=0;i<boxes.length;i++) boxes[i].addEventListener('change',function(){ apvList[Number(this.getAttribute('data-i'))].sel=this.checked; apvArmed=false; renderApprovals(); });
-    var all=document.getElementById('a-all'), none=document.getElementById('a-none'), go=document.getElementById('a-go');
-    var setAll=function(v){ return function(e){ e.preventDefault(); apvList.forEach(function(x){x.sel=v;}); apvArmed=false; renderApprovals(); }; };
-    if(all) all.addEventListener('click',setAll(true));
-    if(none) none.addEventListener('click',setAll(false));
-    if(go) go.addEventListener('click',function(){
-      if(apvBusy) return;
-      if(!apvArmed){ apvArmed=true; renderApprovals(); return; }      // 1回目は確認だけ（押し間違いでまとめて承認しない）
-      runBulkApprove(apvList.filter(function(x){return x.sel;}));
+    var cs=app.querySelectorAll('.apv-card[data-i]');
+    for(var i=0;i<cs.length;i++) cs[i].addEventListener('click',function(){ if(apvBusy) return; apvOpen=Number(this.getAttribute('data-i')); apvNgArmed=false; apvRtOpen=false; apvModalMsg=''; renderApprovals(); });
+    var on=function(id,fn){ var el=document.getElementById(id); if(el) el.addEventListener('click',fn); };
+    on('a-bulk',function(){ if(apvBusy) return; apvBulkOpen=true; apvModalMsg=''; renderApprovals(); });
+    on('m-close',function(){ if(apvBusy) return; apvOpen=-1; apvBulkOpen=false; renderApprovals(); });
+    on('m-ok',function(){ apvAct('ok'); });
+    on('m-ng',function(){ if(apvBusy) return; if(!apvNgArmed){ apvNgArmed=true; apvRtOpen=false; renderApprovals(); return; } apvAct('ng'); });
+    on('m-rt',function(){ if(apvBusy) return; apvRtOpen=true; apvNgArmed=false; renderApprovals(); var t=document.getElementById('m-q'); if(t) t.focus(); });
+    on('m-rt-send',function(){ var t=document.getElementById('m-q'); apvAct('rt', t?t.value:''); });
+    on('m-bulk-go',function(){ runBulkApprove(apvPending()); });
+  }
+  function apvModalHtml(){
+    if(apvBulkOpen){
+      var pend=apvPending();
+      return '<div class="apv-ov"><div class="apv-modal"><div style="font-weight:700;font-size:17px;margin-bottom:8px">'+pend.length+'件を、まとめて承認します</div>'+
+        '<div class="apv-list">'+pend.map(function(x){return '<div>・'+esc(x.name)+' さん　'+esc(mmdd(x.date))+'　'+esc(x.what)+'</div>';}).join('')+'</div>'+
+        '<button id="m-bulk-go" style="background:#2e7d32"'+(apvBusy?' disabled':'')+'>'+(apvBusy?'承認しています…':'✅ '+pend.length+'件を承認する')+'</button>'+
+        (apvModalMsg?'<div class="msg">'+esc(apvModalMsg)+'</div>':'')+
+        '<button id="m-close" class="apv-sub"'+(apvBusy?' disabled':'')+'>とじる</button></div></div>';
+    }
+    if(apvOpen<0||!apvList[apvOpen]||apvList[apvOpen].res) return '';
+    var x=apvList[apvOpen], dis=apvBusy?' disabled':'';
+    var h='<div class="apv-ov"><div class="apv-modal">'+apvDetail(x);
+    h+='<button id="m-ok" style="background:#2e7d32;margin-top:14px"'+dis+'>✅ 承認する</button>';
+    h+='<button id="m-ng" style="background:'+(apvNgArmed?'#c0392b;color:#fff':'#fff;color:#c0392b;border:2px solid #c0392b')+'"'+dis+'>'+(apvNgArmed?'もう一度押すと、却下します':'❌ 却下する')+'</button>';
+    if(apvRtOpen){
+      h+='<div class="field" style="margin-top:10px"><label>申請者に確認したいこと（質問）</label><textarea id="m-q" maxlength="400" placeholder="例：早退の理由を教えてください"></textarea></div>'+
+         '<button id="m-rt-send" style="background:#1565c0"'+dis+'>↩ この質問を送って、差し戻す</button>';
+    }else{
+      h+='<button id="m-rt" style="background:#fff;color:#1565c0;border:2px solid #1565c0"'+dis+'>↩ 差し戻し（質問する）</button>';
+    }
+    if(apvModalMsg) h+='<div class="msg'+(apvBusy?'':' ng')+'">'+esc(apvModalMsg)+'</div>';
+    h+='<button id="m-close" class="apv-sub"'+dis+'>とじる（何もしない）</button></div></div>';
+    return h;
+  }
+  // 1件を 承認／却下／差し戻し。結果はそのカードに残す
+  function apvAct(action, text){
+    if(apvBusy||apvOpen<0) return;
+    var x=apvList[apvOpen];
+    if(action==='rt'&&!String(text||'').trim()){ apvModalMsg='質問を入れてください。'; renderApprovals(); return; }
+    apvBusy=true; apvModalMsg='送信しています…（画面を閉じずにお待ちください）'; var keepQ=text; renderApprovals();
+    var q=document.getElementById('m-q'); if(q&&keepQ) q.value=keepQ;
+    postJson({source:'apv-action',idToken:idToken,item:{type:x.type,id:x.id,stage:x.stage},action:action,text:text||''}).then(function(res){
+      apvBusy=false;
+      if(res&&res.ok){ x.res={kind:res.action||action}; apvOpen=-1; apvModalMsg=''; }
+      else if(res&&/いまあなたの承認待ちではありません/.test(String(res.msg||''))){ x.res={kind:'gone'}; apvOpen=-1; apvModalMsg=''; }
+      else { apvModalMsg=(res&&res.msg)||'処理できませんでした。少し待ってから、もう一度お試しください。'; }
+      renderApprovals();
+      var q2=document.getElementById('m-q'); if(q2&&keepQ) q2.value=keepQ;
+    }).catch(function(){
+      apvBusy=false; apvModalMsg='通信に失敗しました。「とじる」を押して一覧を読み込み直し、残っていればもう一度お試しください。'; renderApprovals();
     });
   }
-  // 選んだ申請を5件ずつ送る（1件ごとに通知と集計の更新があるため、小分けにして進み具合を出す）
+  // のこりを5件ずつまとめて承認（1件ごとに通知と集計の更新があるため小分け）。結果はそれぞれのカードに残す
   function runBulkApprove(items){
-    apvBusy=true; apvDone=[];
-    var total=items.length, pos=0, CH=5;
-    var bs=app.querySelectorAll('button,input'); for(var i=0;i<bs.length;i++) bs[i].disabled=true;
-    var msg=document.getElementById('a-msg');
-    var show=function(t){ if(msg){ msg.style.display='block'; msg.className='msg'; msg.textContent=t; } };
-    var finish=function(){ apvBusy=false; var keep=apvDone; loadApprovalsKeep(keep); };
+    if(apvBusy||!items.length) return;
+    apvBusy=true;
+    var total=items.length, pos=0, CH=5, byId={};
+    items.forEach(function(x){ byId[x.type+'|'+x.id]=x; });
+    var finish=function(msg){ apvBusy=false; apvModalMsg=msg||''; if(!msg) apvBulkOpen=false; renderApprovals(); };
     var step=function(){
-      if(pos>=total){ finish(); return; }
+      if(pos>=total){ finish(''); return; }
       var part=items.slice(pos,pos+CH);
-      show('承認しています… '+pos+' / '+total+'件（画面を閉じずにお待ちください）');
+      apvModalMsg='承認しています… '+pos+' / '+total+'件（画面を閉じずにお待ちください）'; renderApprovals();
       postJson({source:'bulk-approve',idToken:idToken,items:part.map(function(x){return {type:x.type,id:x.id,stage:x.stage};})}).then(function(res){
-        if(res&&res.results) apvDone=apvDone.concat(res.results);
-        else apvDone=apvDone.concat(part.map(function(x){return {id:x.id,ok:false,msg:(res&&res.msg)||'承認できませんでした。'};}));
+        if(!res||!res.results){ finish((res&&res.msg)||'承認できませんでした。少し待ってから、もう一度お試しください。'); return; }
+        var okIds={}; res.results.forEach(function(r){ okIds[r.id]=r; });
+        part.forEach(function(x){ var r=okIds[x.id]; if(r&&r.ok) x.res={kind:'ok'}; else if(r&&/いまあなたの承認待ちではありません/.test(String(r.msg||''))) x.res={kind:'gone'}; });
         pos+=CH; step();
-      }).catch(function(){
-        apvDone=apvDone.concat(part.map(function(x){return {id:x.id,ok:false,msg:x.name+' さんの申請：通信に失敗しました。一覧を確かめて、残っていればもう一度承認してください。'};}));
-        finish();
-      });
+      }).catch(function(){ finish('通信に失敗しました。承認できた分は緑になっています。残りは、もう一度お試しください。'); });
     };
     step();
-  }
-  function loadApprovalsKeep(done){
-    postJson({api:'myapprovals',idToken:idToken}).then(function(d){
-      apvList=((d&&d.list)||[]).map(function(x){ x.sel=false; return x; }); apvArmed=false; apvDone=done; renderApprovals(); apvDone=[];
-    }).catch(function(){ apvList=[]; apvDone=done; renderApprovals(); apvDone=[]; });
   }
 
   // 申請の状況（打刻の修正・休憩）：自分の申請と、いま誰の承認待ちか
