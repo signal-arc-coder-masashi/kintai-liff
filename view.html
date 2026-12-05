@@ -50,6 +50,7 @@
   .apv-card.done-rt{background:#e8f1fb;border-color:#1565c0}.done-rt .apv-res{color:#1565c0}
   .apv-card.done-gone{background:#f1f5f9;border-color:#cbd5e1;color:#5a6572}
   .apv-qa{font-size:14px;margin-top:8px;padding:8px 10px;background:#f8fafc;border-left:4px solid #1565c0;border-radius:6px;white-space:pre-wrap}
+  .apv-warn{font-size:14px;margin-top:8px;padding:8px 10px;background:#FDE3DA;border-left:4px solid #D9381E;border-radius:6px;color:#D9381E;font-weight:700}
   .apv-ov{position:fixed;left:0;top:0;right:0;bottom:0;background:rgba(15,23,42,.55);display:flex;align-items:flex-end;justify-content:center;z-index:50}
   .apv-modal{background:#fff;width:100%;max-width:560px;max-height:88vh;overflow:auto;border-radius:18px 18px 0 0;padding:18px 16px 22px;box-sizing:border-box}
   .apv-modal button{margin-top:10px}.apv-modal .apv-sub{background:#fff;color:#5a6572;border:1px solid #cbd5e1}
@@ -510,6 +511,7 @@
       '<div style="font-size:16px;margin-top:4px">'+esc(mmdd(x.date))+'　'+esc(x.what)+'</div>'+
       (x.reason?'<div style="font-size:14px;margin-top:6px">理由：'+esc(x.reason)+'</div>':'')+
       (x.qa?'<div class="apv-qa">'+esc(x.qa)+'</div>':'')+
+      (x.warn?'<div class="apv-warn">⚠ '+esc(x.warn)+'</div>':'')+
       '<div class="note" style="margin-top:6px">'+esc(x.stageName)+(x.at?'　申請 '+esc(x.at):'')+'</div>';
   }
   function renderApprovals(){
@@ -550,7 +552,7 @@
     if(apvBulkOpen){
       var pend=apvPending();
       return '<div class="apv-ov"><div class="apv-modal"><div style="font-weight:700;font-size:17px;margin-bottom:8px">'+pend.length+'件を、まとめて承認します</div>'+
-        '<div class="apv-list">'+pend.map(function(x){return '<div>・'+esc(x.name)+' さん　'+esc(mmdd(x.date))+'　'+esc(x.what)+'</div>';}).join('')+'</div>'+
+        '<div class="apv-list">'+pend.map(function(x){return '<div>・'+esc(x.name)+' さん　'+esc(mmdd(x.date))+'　'+esc(x.what)+(x.warn?' <b style="color:#D9381E">⚠ 同じ打刻あり</b>':'')+'</div>';}).join('')+'</div>'+
         '<button id="m-bulk-go" style="background:#2e7d32"'+(apvBusy?' disabled':'')+'>'+(apvBusy?'承認しています…':'✅ '+pend.length+'件を承認する')+'</button>'+
         (apvModalMsg?'<div class="msg">'+esc(apvModalMsg)+'</div>':'')+
         '<button id="m-close" class="apv-sub"'+(apvBusy?' disabled':'')+'>とじる</button></div></div>';
