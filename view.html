@@ -310,6 +310,7 @@
         // バックエンドの判定（月次集計の要確認と同じ。中抜けで最後の出勤だけ閉じていない日も拾う）
         var ms=[]; if(x.noOut){ if(x.pendOut) ms.push('退勤は申請中'); else {ms.push('退勤の打刻なし');warn=true;} } if(x.noIn){ if(x.pendIn) ms.push('出勤は申請中'); else {ms.push('出勤の打刻なし');warn=true;} } if(x.open&&!x.noOut) ms.push('在席中');
         if(x.brkNote) ms.push(x.brkNote);
+        if(x.eoNote) ms.push(x.eoNote);
         memo=ms.join('・');
       } else if(x.in&&!x.out){ if(dd.date<today){memo='退勤の打刻なし';warn=true;} else memo='在席中'; }   // 旧バックエンド向けの簡易判定
       else if(!x.in&&x.out){ memo='出勤の打刻なし'; warn=true; }
@@ -353,7 +354,7 @@
     var h='<div class="screen">';
     h+='<h1>📅 当月の打刻状況</h1><p class="sub">'+esc(d.label||'')+'（'+esc((d.period&&d.period.from)||'')+'〜'+esc((d.period&&d.period.to)||'')+'）　'+esc(d.name||'')+' さん</p>';
     h+='<div class="mnav"><button type="button" id="mPrev">‹ 前の月</button><span class="cur">'+esc(d.label||'')+'</span><button type="button" id="mNext"'+((curYm&&ym>=curYm)?' disabled':'')+'>次の月 ›</button></div>';
-    h+='<div class="club"><b>合計</b>　出勤 '+(t.days||0)+'日 ／ 実働 '+esc(t.work||'0:00')+' ／ 時間外 '+esc(t.ot||'0:00')+'（うち深夜 '+esc(t.otL||'0:00')+'）</div>';
+    h+='<div class="club"><b>合計</b>　出勤 '+(t.days||0)+'日 ／ 実働 '+esc(t.work||'0:00')+' ／ 時間外 '+esc(t.ot||'0:00')+'（うち深夜 '+esc(t.otL||'0:00')+'）'+(t.eoMin?' ／ 早出残業 '+esc(t.eo||'0:00'):'')+'</div>';
     h+='<button type="button" id="mPdf" style="margin:0 0 16px">🖨 この月の出勤簿をPDFで保存・印刷</button><div id="mPdfMsg" class="msg" style="display:none;margin:-8px 0 16px"></div>';
     var days=(d&&d.days)||[];
     if(!days.length){ h+='<div class="club"><span class="none">この期間の打刻はまだありません。</span></div>'; }
@@ -361,7 +362,7 @@
       h+='<div class="club"><table><tr><th>日付</th><th>出勤</th><th>休憩</th><th>退勤</th><th>実働</th><th>時間外</th></tr>';
       days.forEach(function(p){
         h+='<tr><td>'+esc(mmdd(p.date))+'</td><td>'+esc(p.in||'—')+'</td><td>'+esc(p.brk||'—')+(p.brkNote?'<br><small>（申請）</small>':'')+'</td><td>'+esc(p.out||'—')+'</td><td>'+esc(p.work||'—')+'</td>'+
-          '<td class="'+(p.ot?'ng-txt':'')+'">'+esc(p.ot||'—')+'</td></tr>';
+          '<td class="'+(p.ot?'ng-txt':'')+'">'+esc(p.ot||'—')+(p.eoNote?'<br><small style="color:#5E7184;font-weight:400">'+esc(p.eoNote)+'</small>':'')+'</td></tr>';
       });
       h+='</table></div>';
     }
@@ -401,6 +402,8 @@
     h+='<p class="note">打ち忘れの追加、押し間違いの取消、時刻の修正ができます。上長・理事長/事務局長の承認で反映されます。お名前はLINEの本人確認から自動で判定します。</p>';
     h+='<h2>休憩</h2><a class="card" href="'+VIEW_HTML+'?view=brk" style="text-decoration:none"><span class="cn">☕ 休憩が取れなかった日の申請</span><span class="ca">申請する ›</span></a>'+
        '<p class="note">※休憩は自動でつきます（出勤から退勤までが9時間以上の日は60分、6時間45分を超える日は45分。休憩の打刻は不要です）。1日保育のおでかけなどで、その分を取れなかった日だけ申請してください。</p>';
+    h+='<h2>早出残業</h2><a class="card" href="'+VIEW_HTML+'?view=sou" style="text-decoration:none"><span class="cn">🌅 早出残業の申請</span><span class="ca">申請する ›</span></a>'+
+       '<p class="note">※土曜・夏休みなど、始業より前に出勤して準備した日に申請してください。夕方の残業は、退勤の打刻で自動でつくので申請は不要です。</p>';
     h+='<h2>予定申請（事前に申請）</h2>'+'<a class="card" href="'+VIEW_HTML+'?view=yukyu" style="text-decoration:none"><span class="cn">🌴 有休の申請（全日・半日・時間）</span><span class="ca">申請 ›</span></a>'+soon('🔁','振替・代休の申請');
     h+='<h2>当日の連絡（急ぎ）</h2>'+
        '<a class="card" href="'+VIEW_HTML+'?view=absence&kind=欠勤" style="text-decoration:none"><span class="cn">🤒 当日欠勤の連絡</span><span class="ca">連絡する ›</span></a>'+
@@ -469,14 +472,15 @@
     var h='';
     fixPunches.forEach(function(p,i){
       var isBrk=(p.type==='休憩実績');   // 承認された「休憩が取れなかった日の申請」（時刻欄＝分数）
-      h+='<div class="card"><span class="cn">'+(isBrk?('休憩の申請　'+hmToMin(p.time)+'分'):(esc(p.time)+'　'+esc(p.type)))+'</span><span class="ca">';
+      var isSou=(p.type==='早出残業');   // 承認された「早出残業の申請」（時刻欄＝早出を始めた時刻）
+      h+='<div class="card"><span class="cn">'+(isBrk?('休憩の申請　'+hmToMin(p.time)+'分'):(isSou?('早出残業の申請　'+esc(p.time)+' から'):(esc(p.time)+'　'+esc(p.type))))+'</span><span class="ca">';
       if(fixPending&&fixPending.logId===p.logId&&fixPending.mode==='edit'){
         h+='<input type="time" id="f-newtime" value="'+esc(p.time)+'" style="width:118px"> '+
            '<button data-act="edit-ok" data-i="'+i+'">確定</button> <button data-act="ui-cancel" data-i="'+i+'">やめる</button>';
       }else if(fixPending&&fixPending.logId===p.logId&&fixPending.mode==='cancel'){
         h+='取り消しますか？ <button data-act="del-ok" data-i="'+i+'">実行</button> <button data-act="ui-cancel" data-i="'+i+'">やめる</button>';
       }else{
-        h+='<button data-act="del" data-i="'+i+'">取消</button>'+(isBrk?'':' <button data-act="edit" data-i="'+i+'">時刻を直す</button>');
+        h+='<button data-act="del" data-i="'+i+'">取消</button>'+((isBrk||isSou)?'':' <button data-act="edit" data-i="'+i+'">時刻を直す</button>');
       }
       h+='</span></div>';
     });
@@ -681,6 +685,38 @@
     draw();
   }
 
+  // 早出残業の申請（始業より前に出勤して準備した日。早出を始めた時刻を送る。早出残業＝その時刻〔出勤の打刻がそれより遅ければ打刻〕〜その日の始業）
+  var souSending=false;
+  function renderSouForm(){
+    var today=todayStr();
+    app.innerHTML='<h1>🌅 早出残業の申請</h1>'+
+      '<p class="sub">土曜・夏休みなど、始業より前に出勤して準備した日に申請してください。早出を始めた時刻から、その日の始業までが早出残業になります（出勤の打刻がそれより遅い時は、打刻の時刻からです）。上長→理事長/事務局長の承認で反映されます。</p>'+
+      '<div class="form">'+
+        '<div class="field"><label>対象の日</label><input type="date" id="s-date" value="'+today+'" max="'+today+'"></div>'+
+        '<div class="field"><label>早出を始めた時刻</label><input type="time" id="s-time" value="07:15"></div>'+
+        '<div class="field"><label>理由</label><textarea id="s-reason" maxlength="80" placeholder="例）土曜保育の受け入れ準備のため"></textarea></div>'+
+        '<button id="s-send">この内容で申請する</button>'+
+      '</div><p class="note">※夕方の残業は、退勤の打刻で自動でつくので申請は不要です。出勤の打刻も、いつもどおり押してください。出した申請を取り消す時は「打刻の修正を申請」でその日を開き、「早出残業の申請」の［取消］を押してください。</p>'+
+      '<div id="s-msg"></div>'+
+      '<a class="card" href="'+VIEW_HTML+'?view=shinsei" style="text-decoration:none;margin-top:16px"><span class="cn">各種申請へ戻る</span><span class="ca">›</span></a>';
+    document.getElementById('s-send').addEventListener('click',function(){
+      var msg=document.getElementById('s-msg'), btn=document.getElementById('s-send');
+      var date=document.getElementById('s-date').value, time=document.getElementById('s-time').value, reason=document.getElementById('s-reason').value.trim();
+      if(!date){ msg.className='msg ng'; msg.textContent='対象の日を選んでください。'; return; }
+      if(!time){ msg.className='msg ng'; msg.textContent='早出を始めた時刻を入れてください。'; return; }
+      if(!reason){ msg.className='msg ng'; msg.textContent='理由を入れてください。'; return; }
+      if(!idToken){ msg.className='msg ng'; msg.textContent='本人確認がまだです。LINEのメニューから開き直してください。'; return; }
+      if(souSending) return;                                 // 送信中は重ねて送らない
+      souSending=true; btn.disabled=true;
+      msg.className='msg'; msg.textContent='申請を送信中…（そのままお待ちください）';
+      postJson({source:'fix-request',op:'sou',idToken:idToken,date:date,time:time,reason:reason}).then(function(res){
+        souSending=false; btn.disabled=false;
+        if(res&&res.ok){ msg.className='msg ok'; msg.textContent=(res.dup?'ℹ️ ':'✅ ')+(res.msg||'申請しました。承認をお待ちください。'); }
+        else { msg.className='msg ng'; msg.textContent='⚠️ '+((res&&res.msg)||'申請に失敗しました。時間をおいて再度お試しください。'); }
+      }).catch(function(e){ souSending=false; btn.disabled=false; msg.className='msg ng'; msg.textContent='送信に失敗しました。通信環境を確認してください。\n'+e; });
+    });
+  }
+
   function renderBrkForm(){
     var today=todayStr();
     var opts=''; [0,10,15,20,30,40,45,50].forEach(function(n){ opts+='<option value="'+n+'">'+(n===0?'0分（まったく取れなかった）':n+'分')+'</option>'; });
@@ -735,6 +771,7 @@
     if(view==='shinsei'){renderShinsei();return;}
     if(view==='fix'){renderFixForm();return;}
     if(view==='brk'){renderBrkForm();return;}
+    if(view==='sou'){renderSouForm();return;}
     if(view==='absence'){renderAbsenceForm(qs.get('kind')||'');return;}
     if(view==='fixstatus'){loadFixStatus();return;}
     if(view==='approvals'){loadApprovals();return;}
