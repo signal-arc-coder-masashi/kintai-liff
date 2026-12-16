@@ -15,6 +15,11 @@
   button { font-size:17px; font-weight:700; padding:18px 8px; border:none; border-radius:14px;
            color:#fff; background:var(--blue); }
   button.leave { background:#5c6bc0; }
+  /* 定時で出勤・定時で退勤：出勤・退勤の下に、少し小さく */
+  .btns.teiji { margin-top:10px; }
+  .btns.teiji button { font-size:14px; font-weight:700; padding:11px 6px; border-radius:12px; background:#fff; color:var(--blue); border:1.5px solid var(--blue); }
+  .btns.teiji button.leave { background:#fff; color:#5c6bc0; border-color:#5c6bc0; }
+  .teijinote { margin:6px 2px 0; font-size:12px; color:#667; line-height:1.6; }
   .brknote { margin:14px 0 0; padding:12px 14px; border-radius:12px; background:#eef5fb; color:#33475b; font-size:13px; line-height:1.7; }
   .brknote a { color:#1565c0; font-weight:700; }
   button:disabled { opacity:.5; }
@@ -50,6 +55,11 @@
     <button data-type="出勤">出勤</button>
     <button data-type="退勤" class="leave">退勤</button>
   </div>
+  <div class="btns teiji">
+    <button data-type="出勤" data-teiji="1">定時で出勤</button>
+    <button data-type="退勤" data-teiji="1" class="leave">定時で退勤</button>
+  </div>
+  <p class="teijinote">定時で出勤・退勤は、時間外を取らない日に使います（始業の60分前〜始業／終業〜終業の60分後に押せます）。残業した日は、上の「出勤」「退勤」を押してください。</p>
   <p class="brknote">☕ 休憩は自動でつきます（出勤から退勤までが9時間以上の日は60分、6時間45分を超える日は45分。休憩の打刻は不要です）。<br>その分を取れなかった日だけ <a href="./view.html?view=brk">休憩が取れなかった日の申請</a> を出してください。</p>
 
   <a class="linkbtn" href="./view.html?view=mymonth">📅 当月の打刻状況・出勤簿PDFを見る</a>
@@ -97,13 +107,40 @@
       });
     }
 
-    function punch(type) {
+    // 定時で出勤・退勤を押す前の確認（押した時刻は記録に残り、勤務時間の計算だけ定時で行う）
+    function showTeijiModal(type, onOk, onCancel) {
+      var ov = document.createElement('div');
+      ov.className = 'modal-ov';
+      ov.innerHTML =
+        '<div class="modal" role="dialog" aria-modal="true">' +
+          '<p class="modal-ttl">⏰ 定時で' + escHtml(type) + '</p>' +
+          '<p class="modal-msg">定時で' + escHtml(type) + 'として記録します。よろしいですか。<br>勤務時間は' + (type === '出勤' ? '始業' : '終業') + 'の時刻で計算します（押した時刻も記録に残ります）。</p>' +
+          '<div class="modal-btns">' +
+            '<button type="button" class="modal-cancel">やめる</button>' +
+            '<button type="button" class="modal-ok">記録する</button>' +
+          '</div>' +
+        '</div>';
+      document.body.appendChild(ov);
+      function close() { if (ov.parentNode) ov.parentNode.removeChild(ov); }
+      ov.querySelector('.modal-ok').addEventListener('click', function () { close(); if (onOk) onOk(); });
+      ov.querySelector('.modal-cancel').addEventListener('click', function () { close(); if (onCancel) onCancel(); });
+    }
+
+    function punch(type, teiji) {
       if (!idToken) { setStatus('本人確認がまだです。開き直してください。', 'ng'); return; }
+      if (teiji) {
+        showTeijiModal(type, function () { locateAndSend(type, true); }, function () { setStatus('「定時で' + type + '」をやめました。', ''); });
+        return;
+      }
+      locateAndSend(type, false);
+    }
+
+    function locateAndSend(type, teiji) {
       setBusy(true);
       setStatus('位置情報を取得中…', 'spin');
       if (!navigator.geolocation) { setStatus('この端末は位置情報に対応していません', 'ng'); setBusy(false); return; }
       navigator.geolocation.getCurrentPosition(function (pos) {
-        send(type, pos.coords.latitude, pos.coords.longitude);
+        send(type, pos.coords.latitude, pos.coords.longitude, false, false, '', '', teiji);
       }, function (err) {
         setStatus('位置情報を許可してください（設定→位置情報）\n' + err.message, 'ng');
         setBusy(false);
@@ -177,12 +214,12 @@
       ov.querySelector('#sh-cancel').addEventListener('click', function (ev) { ev.preventDefault(); close(); if (onCancel) onCancel(); });
     }
 
-    function send(type, lat, lng, confirm, apply, reason, shift) {
+    function send(type, lat, lng, confirm, apply, reason, shift, teiji) {
       setStatus(type + 'を記録中…', 'spin');
       fetch(EXEC_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ source: 'liff-punch', idToken: idToken, type: type, lat: lat, lng: lng, confirm: confirm ? 1 : 0, apply: apply ? 1 : 0, reason: reason || '', shift: shift || '' })
+        body: JSON.stringify({ source: 'liff-punch', idToken: idToken, type: type, lat: lat, lng: lng, confirm: confirm ? 1 : 0, apply: apply ? 1 : 0, reason: reason || '', shift: shift || '', teiji: teiji ? 1 : 0 })
       }).then(function (r) { return r.json(); }).then(function (res) {
         setBusy(false);
         if (res.ok && res.applied) {
@@ -192,13 +229,13 @@
           // 早番かどうかを1回聞く。位置情報は取得済みなので再利用。
           setStatus('確認してください。', 'spin');
           showShiftModal(res.msg || '今日は早番ですか？',
-            function (pick) { setBusy(true); send(type, lat, lng, confirm, apply, reason, pick); },
+            function (pick) { setBusy(true); send(type, lat, lng, confirm, apply, reason, pick, teiji); },
             function () { setStatus('「' + type + '」の記録をやめました。', ''); });
         } else if (res.needApply) {
           // 勤務時間中の出勤/退勤＝この時刻での申請にするかを1回聞く。位置情報は取得済みなので再利用。
           setStatus('確認してください。', 'spin');
           showApplyModal(type, res.msg || ('「' + type + '」を申請しますか？'),
-            function (why) { setBusy(true); send(type, lat, lng, confirm, true, why, shift); },
+            function (why) { setBusy(true); send(type, lat, lng, confirm, true, why, shift, teiji); },
             function () { setStatus('「' + type + '」の申請をやめました（打刻も申請もされていません）。', ''); });
         } else if (res.ok) {
           var willClose = PRESET_TYPE && liff.isInClient();
@@ -209,7 +246,7 @@
           // 2回目以降の出勤/退勤＝確認モーダルを1回表示。位置情報は取得済みなので再利用（再取得しない）。
           setStatus('確認してください。', 'spin');
           showConfirmModal(type, res.msg || ('本日2回目の' + type + 'を記録しますか？'),
-            function () { setBusy(true); send(type, lat, lng, true, apply, reason, shift); },
+            function () { setBusy(true); send(type, lat, lng, true, apply, reason, shift, teiji); },
             function () { setStatus('「' + type + '」の記録をやめました。', ''); });
         } else if (res.needRegister && res.uid) {
           setStatus('⚠️ ' + res.msg, 'ng');
@@ -227,7 +264,7 @@
 
     var bs = document.querySelectorAll('button');
     for (var i=0;i<bs.length;i++) {
-      bs[i].addEventListener('click', function () { punch(this.getAttribute('data-type')); });
+      bs[i].addEventListener('click', function () { punch(this.getAttribute('data-type'), this.getAttribute('data-teiji') === '1'); });
     }
     init();
   </script>

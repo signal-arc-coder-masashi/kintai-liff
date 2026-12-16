@@ -294,6 +294,11 @@
   }
   function todayStr(){ var t=new Date(); return t.getFullYear()+'-'+p2(t.getMonth()+1)+'-'+p2(t.getDate()); }
   // 出勤簿（A4縦1枚）。画面の一覧と同じデータ（mymonth）から作る＝数字は月次集計と同じ
+  // 定時のボタンで打刻した日の印（「定時で出勤（押した時刻 9:22）」→ 小さく「定時（押した 9:22）」）。出勤・退勤の欄はそのぶん定時の時刻で計算している
+  function teijiMark(note,kind){
+    var m=String(note||'').match(new RegExp('定時で'+kind+'（押した時刻 ([0-9:]+)）'));
+    return m?'<br><small style="color:#5E7184;font-weight:400">定時（押した '+esc(m[1])+'）</small>':'';
+  }
   function sheetHtml(d){
     var t=d.totals||{}, per=d.period||{}, by={}, today=todayStr();
     (d.days||[]).forEach(function(x){ by[x.date]=x; });
@@ -311,6 +316,7 @@
         var ms=[]; if(x.noOut){ if(x.pendOut) ms.push('退勤は申請中'); else {ms.push('退勤の打刻なし');warn=true;} } if(x.noIn){ if(x.pendIn) ms.push('出勤は申請中'); else {ms.push('出勤の打刻なし');warn=true;} } if(x.open&&!x.noOut) ms.push('在席中');
         if(x.brkNote) ms.push(x.brkNote);
         if(x.eoNote) ms.push(x.eoNote);
+        if(x.teijiNote) ms.push(x.teijiNote);   // 定時で出勤・退勤（押した時刻つき）
         memo=ms.join('・');
       } else if(x.in&&!x.out){ if(dd.date<today){memo='退勤の打刻なし';warn=true;} else memo='在席中'; }   // 旧バックエンド向けの簡易判定
       else if(!x.in&&x.out){ memo='出勤の打刻なし'; warn=true; }
@@ -361,7 +367,7 @@
     else {
       h+='<div class="club"><table><tr><th>日付</th><th>出勤</th><th>休憩</th><th>退勤</th><th>実働</th><th>時間外</th></tr>';
       days.forEach(function(p){
-        h+='<tr><td>'+esc(mmdd(p.date))+'</td><td>'+esc(p.in||'—')+'</td><td>'+esc(p.brk||'—')+(p.brkNote?'<br><small>（申請）</small>':'')+'</td><td>'+esc(p.out||'—')+'</td><td>'+esc(p.work||'—')+'</td>'+
+        h+='<tr><td>'+esc(mmdd(p.date))+'</td><td>'+esc(p.in||'—')+teijiMark(p.teijiNote,'出勤')+'</td><td>'+esc(p.brk||'—')+(p.brkNote?'<br><small>（申請）</small>':'')+'</td><td>'+esc(p.out||'—')+teijiMark(p.teijiNote,'退勤')+'</td><td>'+esc(p.work||'—')+'</td>'+
           '<td class="'+(p.ot?'ng-txt':'')+'">'+esc(p.ot||'—')+(p.eoNote?'<br><small style="color:#5E7184;font-weight:400">'+esc(p.eoNote)+'</small>':'')+'</td></tr>';
       });
       h+='</table></div>';
