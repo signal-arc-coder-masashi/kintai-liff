@@ -694,12 +694,12 @@
   // 早出残業の申請（始業より前に出勤して準備した日。早出を始めた時刻を送る。早出残業＝その時刻〔出勤の打刻がそれより遅ければ打刻〕〜その日の始業）
   var souSending=false;
   function renderSouForm(){
-    var today=todayStr();
+    var today=todayStr(), until=(function(){ var d=new Date(today+'T00:00:00'); d.setDate(d.getDate()+62); return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2); })();
     app.innerHTML='<h1>🌅 早出残業の申請</h1>'+
-      '<p class="sub">土曜・夏休みなど、始業より前に出勤して準備した日に申請してください。早出を始めた時刻から、その日の始業までが早出残業になります（出勤の打刻がそれより遅い時は、打刻の時刻からです）。上長→理事長/事務局長の承認で反映されます。</p>'+
+      '<p class="sub">土曜・夏休みなど、始業より前に出勤して準備する日は、前もって申請してください。早出を始めた時刻から、その日の始業までが早出残業になります（出勤の打刻がそれより遅い時は、打刻の時刻からです）。上長→理事長/事務局長の承認で反映されます。</p>'+
       '<div class="form">'+
-        '<div class="field"><label>対象の日</label><input type="date" id="s-date" value="'+today+'" max="'+today+'"></div>'+
-        '<div class="field"><label>早出を始めた時刻</label><input type="time" id="s-time" value="07:15"></div>'+
+        '<div class="field"><label>対象の日</label><input type="date" id="s-date" value="'+today+'" max="'+until+'"></div>'+
+        '<div class="field"><label>早出を始める時刻</label><input type="time" id="s-time" value="07:15"></div>'+
         '<div class="field"><label>理由</label><textarea id="s-reason" maxlength="80" placeholder="例）土曜保育の受け入れ準備のため"></textarea></div>'+
         '<button id="s-send">この内容で申請する</button>'+
       '</div><p class="note">※夕方の残業は、退勤の打刻で自動でつくので申請は不要です。出勤の打刻も、いつもどおり押してください。出した申請を取り消す時は「打刻の修正を申請」でその日を開き、「早出残業の申請」の［取消］を押してください。</p>'+
