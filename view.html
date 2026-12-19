@@ -275,6 +275,72 @@
     });
   }
 
+  // 振休：出勤する休日と休む日を組にして前もって申請＋自分の申請の一覧・取り下げ
+  function loadFuri(){
+    postJson({api:'furiform',idToken:idToken}).then(renderFuri).catch(function(e){app.innerHTML='<p class="sub">読み込みに失敗しました。通信環境を確認して再読み込みしてください。<br>'+esc(e)+'</p>';});
+  }
+  function fkGap(a,b){ if(!a||!b) return 0; return Math.round(Math.abs(new Date(b+'T00:00:00')-new Date(a+'T00:00:00'))/86400000); }
+  function renderFuri(d){
+    if(!document.getElementById('fk-css')){ var st=document.createElement('style'); st.id='fk-css'; st.textContent='.fk-tbl td,.fk-tbl th{white-space:nowrap}'; document.head.appendChild(st); }
+    if(d&&d.needAuth){renderNeedAuth(d);return;}
+    if(!d||!d.ok){ app.innerHTML='<p class="sub">'+esc((d&&d.msg)||'表示できませんでした。時間をおいて再度お試しください。')+'</p>'; return; }
+    var w=Number(d.windowDays)||7, kinds=d.kinds||['全日','半日'];
+    var h='<h1>🔁 振休の申請</h1><p class="sub">休日に出勤する日が決まったら、その日より前に申請してください。休む日は、出勤する休日の前後'+w+'日の中から選びます。</p>';
+    h+='<div class="form">'+
+       '<div class="field"><label>出勤する休日</label><input type="date" id="k-work" min="'+esc(d.today||'')+'"></div>'+
+       '<div class="field"><label>休む日（振休）</label><input type="date" id="k-date"></div>'+
+       '<div class="field"><label>種別</label><select id="k-kind">'+kinds.map(function(k){return '<option value="'+esc(k)+'">'+esc(k==='全日'?'全日（1日）':(k==='半日'?'半日（0.5日）':'時間単位'))+'</option>';}).join('')+'</select></div>'+
+       '<div class="field" id="k-hours-wrap" style="display:none"><label>時間数</label><input type="number" id="k-hours" min="1" step="1" inputmode="numeric" placeholder="例：2"></div>'+
+       '<div id="k-warn" class="msg ng" style="display:none;margin:0 0 12px"></div>'+
+       '<div class="field" id="k-reason-wrap" style="display:none"><label>前後'+w+'日を超える理由</label><textarea id="k-reason" maxlength="80" placeholder="例）その週は人が足りないため"></textarea></div>'+
+       '<button type="button" id="k-send">申請する</button>'+
+       '<p class="note">※承認は 上長 → 最終承認 の順です。休日に出勤する日も、いつもどおり「出勤」「退勤」を押してください。</p>'+
+       '<div id="k-msg" class="msg" style="display:none"></div></div>';
+    h+='<h2>自分の申請</h2>';
+    var rq=d.requests||[];
+    if(!rq.length) h+='<div class="club"><span class="none">申請はまだありません。</span></div>';
+    else {
+      h+='<div class="club"><table class="fk-tbl"><tr><th>休日出勤</th><th>休む日</th><th>種別</th><th>状態</th><th></th></tr>';
+      rq.forEach(function(r){
+        var st=String(r.status||''), cls=(st==='成立')?'pres':((st==='却下')?'ng-txt':'');
+        h+='<tr><td>'+esc(mmdd(r.work))+'</td><td>'+esc(mmdd(r.date))+(r.over?' <span style="color:#c0392b;font-size:11px">⚠</span>':'')+'</td><td>'+esc(r.kind)+(r.kind==='時間'?'（'+esc(r.hours)+'h）':'')+'</td><td class="'+cls+'">'+esc(st==='成立'?'承認済み':st)+'</td>'+
+           '<td>'+(r.canCancel?'<a href="#" data-fk-cancel="'+esc(r.id)+'" style="color:#c0392b;font-weight:700;text-decoration:none">取り下げ</a>':'')+'</td></tr>';
+      });
+      h+='</table></div><p class="note">※⚠ は前後'+w+'日を超えて休む申請です。承認済みの振休を取り消したい時は、事務局にご連絡ください。</p>';
+    }
+    h+='<a class="card" href="'+VIEW_HTML+'?view=shinsei" style="text-decoration:none;margin-top:16px"><span class="cn">各種申請へ戻る</span><span class="ca">›</span></a>';
+    app.innerHTML=h;
+    var wk=document.getElementById('k-work'), dt=document.getElementById('k-date'), kind=document.getElementById('k-kind'), hw=document.getElementById('k-hours-wrap'), hrs=document.getElementById('k-hours'),
+        warn=document.getElementById('k-warn'), rw=document.getElementById('k-reason-wrap'), rs=document.getElementById('k-reason'), send=document.getElementById('k-send'), msg=document.getElementById('k-msg');
+    function check(){   // 前後の日数を超える時は、理由の欄を出す（最終の判定はバックエンド）
+      var g=fkGap(wk.value,dt.value), over=g>w, same=wk.value&&dt.value&&wk.value===dt.value;
+      hw.style.display=(kind.value==='時間')?'block':'none';
+      rw.style.display=over?'block':'none';
+      warn.style.display=(over||same)?'block':'none';
+      warn.textContent=same?'⚠ 休む日が、出勤する休日と同じ日です。':(over?('⚠ 休む日が、出勤する休日から'+g+'日離れています（就業規則では前後'+w+'日まで）。やむを得ない時は、理由を入れて申請してください。'):'');
+    }
+    [wk,dt,kind].forEach(function(el){ el.addEventListener('change',check); }); check();
+    send.addEventListener('click',function(){
+      if(!wk.value||!dt.value){ msg.style.display='block'; msg.className='msg ng'; msg.textContent='⚠️ 出勤する休日と休む日を入れてください。'; return; }
+      if(fkGap(wk.value,dt.value)>w&&!rs.value.trim()){ msg.style.display='block'; msg.className='msg ng'; msg.textContent='⚠️ 前後'+w+'日を超える理由を入れてください。'; return; }
+      send.disabled=true; msg.style.display='block'; msg.className='msg'; msg.textContent='送信中…';
+      postJson({source:'furi-request',idToken:idToken,work:wk.value,date:dt.value,kind:kind.value,hours:(kind.value==='時間'&&hrs)?hrs.value:'',reason:rs.value.trim()}).then(function(res){
+        if(res&&res.ok){ msg.className='msg ok'; msg.textContent='✅ '+(res.msg||'申請しました。承認をお待ちください。'); setTimeout(loadFuri,1500); }
+        else { msg.className='msg ng'; msg.textContent=(res&&res.msg)||'⚠️ 申請に失敗しました。時間をおいて再度お試しください。'; send.disabled=false; if(res&&res.needReason){ rw.style.display='block'; rs.focus(); } }
+      }).catch(function(e){ msg.className='msg ng'; msg.textContent='送信に失敗しました。通信環境を確認してください。\n'+e; send.disabled=false; });
+    });
+    app.querySelectorAll('[data-fk-cancel]').forEach(function(a){
+      a.addEventListener('click',function(ev){
+        ev.preventDefault();
+        if(!window.confirm('この申請を取り下げますか？')) return;
+        postJson({api:'furicancel',idToken:idToken,id:a.getAttribute('data-fk-cancel')}).then(function(res){
+          if(!(res&&res.ok)) window.alert((res&&res.msg)||'取り下げできませんでした。');
+          loadFuri();
+        }).catch(function(){ window.alert('通信に失敗しました。もう一度お試しください。'); });
+      });
+    });
+  }
+
   // 当月の打刻状況（本人・20日〆期間の日別＋労働時間/時間外）
   function mmdd(s){ s=String(s||''); var m=s.match(/^\d{4}-(\d{2})-(\d{2})/); return m?(Number(m[1])+'/'+Number(m[2])):s; }
   function ymOfTo(to){ var m=String(to||'').match(/^(\d{4})-(\d{2})/); return m?(m[1]+'-'+m[2]):''; }
@@ -402,7 +468,7 @@
 
   function renderShinsei(){
     var soon=function(i,l){return '<div class="card soon"><span class="cn">'+i+' '+l+'</span><span class="ca">準備中</span></div>';};
-    var h='<h1>📝 各種申請</h1><p class="sub">打刻の修正は今すぐ申請できます。休暇・有休の申請は順次ここに追加します。</p>';
+    var h='<h1>📝 各種申請</h1><p class="sub">打刻の修正・休憩・早出残業・有休・振休を、ここから申請できます。</p>';
     h+='<div id="s-apv"></div>';
     h+='<h2>打刻の修正</h2><a class="card" href="'+VIEW_HTML+'?view=fix" style="text-decoration:none"><span class="cn">🛠 打刻の修正を申請</span><span class="ca">申請する ›</span></a>';
     h+='<p class="note">打ち忘れの追加、押し間違いの取消、時刻の修正ができます。上長・理事長/事務局長の承認で反映されます。お名前はLINEの本人確認から自動で判定します。</p>';
@@ -410,7 +476,7 @@
        '<p class="note">※休憩は自動でつきます（出勤から退勤までが9時間以上の日は60分、6時間45分を超える日は45分。休憩の打刻は不要です）。1日保育のおでかけなどで、その分を取れなかった日だけ申請してください。</p>';
     h+='<h2>早出残業</h2><a class="card" href="'+VIEW_HTML+'?view=sou" style="text-decoration:none"><span class="cn">🌅 早出残業の申請</span><span class="ca">申請する ›</span></a>'+
        '<p class="note">※土曜・夏休みなど、始業より前に出勤して準備した日に申請してください。夕方の残業は、退勤の打刻で自動でつくので申請は不要です。</p>';
-    h+='<h2>予定申請（事前に申請）</h2>'+'<a class="card" href="'+VIEW_HTML+'?view=yukyu" style="text-decoration:none"><span class="cn">🌴 有休の申請（全日・半日・時間）</span><span class="ca">申請 ›</span></a>'+soon('🔁','振替・代休の申請');
+    h+='<h2>予定申請（事前に申請）</h2>'+'<a class="card" href="'+VIEW_HTML+'?view=yukyu" style="text-decoration:none"><span class="cn">🌴 有休の申請（全日・半日・時間）</span><span class="ca">申請 ›</span></a>'+'<a class="card" href="'+VIEW_HTML+'?view=furi" style="text-decoration:none"><span class="cn">🔁 振休の申請（休日に出勤する日）</span><span class="ca">申請 ›</span></a>';
     h+='<h2>当日の連絡（急ぎ）</h2>'+
        '<a class="card" href="'+VIEW_HTML+'?view=absence&kind=欠勤" style="text-decoration:none"><span class="cn">🤒 当日欠勤の連絡</span><span class="ca">連絡する ›</span></a>'+
        '<a class="card" href="'+VIEW_HTML+'?view=absence&kind=遅刻" style="text-decoration:none"><span class="cn">🏃 遅刻の連絡</span><span class="ca">連絡する ›</span></a>'+
@@ -562,7 +628,7 @@
     if(apvBulkOpen){
       var pend=apvPending();
       return '<div class="apv-ov"><div class="apv-modal"><div style="font-weight:700;font-size:17px;margin-bottom:8px">'+pend.length+'件を、まとめて承認します</div>'+
-        '<div class="apv-list">'+pend.map(function(x){return '<div>・'+esc(x.name)+' さん　'+esc(mmdd(x.date))+'　'+esc(x.what)+(x.warn?' <b style="color:#D9381E">⚠ 同じ打刻あり</b>':'')+'</div>';}).join('')+'</div>'+
+        '<div class="apv-list">'+pend.map(function(x){return '<div>・'+esc(x.name)+' さん　'+esc(mmdd(x.date))+'　'+esc(x.what)+(x.warn?' <b style="color:#D9381E">'+(x.type==='furi'?'⚠ 前後1週間を超える':'⚠ 同じ打刻あり')+'</b>':'')+'</div>';}).join('')+'</div>'+
         '<button id="m-bulk-go" style="background:#2e7d32"'+(apvBusy?' disabled':'')+'>'+(apvBusy?'承認しています…':'✅ '+pend.length+'件を承認する')+'</button>'+
         (apvModalMsg?'<div class="msg">'+esc(apvModalMsg)+'</div>':'')+
         '<button id="m-close" class="apv-sub"'+(apvBusy?' disabled':'')+'>とじる</button></div></div>';
@@ -783,6 +849,7 @@
     if(view==='approvals'){loadApprovals();return;}
     if(view==='mymonth'){loadMyMonth(/^\d{4}-\d{1,2}$/.test(qs.get('ym')||'')?qs.get('ym'):'');return;}
     if(view==='yukyu'){loadYukyu();return;}
+    if(view==='furi'){loadFuri();return;}
     var fn=view==='contact'?renderContact:renderBoard;
     var api=(view==='contact')?view:'board';
     postApi(api).then(fn).catch(function(e){app.innerHTML='<p class="sub">読み込みに失敗しました。通信環境を確認して再読み込みしてください。<br>'+esc(e)+'</p>';});
