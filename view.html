@@ -491,7 +491,9 @@
     // 承認する番の申請がある人にだけ、いちばん上に「承認待ち一覧」への入口を出す（読めない時は何も出さない）
     if(idToken) postJson({api:'myapprovals',idToken:idToken}).then(function(d){
       var box=document.getElementById('s-apv');
+      var oth=(d&&d.othersTotal)||0;
       if(box&&d&&d.ok&&d.total>0) box.innerHTML='<h2>承認する方へ</h2><a class="card" href="'+VIEW_HTML+'?view=approvals" style="text-decoration:none;border-color:#D9381E"><span class="cn">✅ 承認待ち一覧（'+d.total+'件）</span><span class="ca">まとめて承認 ›</span></a>';
+      else if(box&&d&&d.ok&&oth>0) box.innerHTML='<h2>承認する方へ</h2><a class="card" href="'+VIEW_HTML+'?view=approvals" style="text-decoration:none"><span class="cn">ほかの担当の承認待ち（'+oth+'件）</span><span class="ca">代わりに承認 ›</span></a>';
     }).catch(function(){});
   }
 
@@ -574,41 +576,50 @@
   //   LINEのトークでは結果がいちばん下に出て、どれを承認したか分からなくなるため、承認はこの画面で行う。
   var apvList=[], apvBusy=false, apvOpen=-1, apvNgArmed=false, apvRtOpen=false, apvBulkOpen=false, apvModalMsg='';
   var APV_RES={ok:{cls:'done-ok',icon:'✅',word:'承認しました'},ng:{cls:'done-ng',icon:'❌',word:'却下しました'},rt:{cls:'done-rt',icon:'↩',word:'差し戻しました（回答待ち）'},gone:{cls:'done-gone',icon:'—',word:'ほかで処理済みです'}};
+  // 一覧＝自分の承認待ち（list）＋ほかの担当の1次承認待ち（others＝代わりに承認できる分。x.sub が付く）
   function loadApprovals(){
     app.innerHTML='<p class="sub">読み込み中…</p>';
     postJson({api:'myapprovals',idToken:idToken}).then(function(d){
       if(d&&d.needAuth){renderNeedAuth(d);return;}
-      apvList=((d&&d.list)||[]).map(function(x){ x.res=null; return x; }); apvOpen=-1; apvBulkOpen=false; renderApprovals();
+      apvList=((d&&d.list)||[]).concat((d&&d.others)||[]).map(function(x){ x.res=null; return x; }); apvOpen=-1; apvBulkOpen=false; renderApprovals();
     }).catch(function(e){app.innerHTML='<p class="sub">読み込みに失敗しました。再読み込みしてください。<br>'+esc(e)+'</p>';});
   }
-  function apvPending(){ return apvList.filter(function(x){return !x.res;}); }
+  function apvPending(){ return apvList.filter(function(x){return !x.res&&!x.sub;}); }   // まとめて承認・のこり件数は、自分の分だけ
   function apvDetail(x){
     return '<div style="font-weight:700;font-size:17px">'+esc(x.name)+' さん'+(x.club?'<span class="note">　'+esc(x.club)+'</span>':'')+'</div>'+
       '<div style="font-size:16px;margin-top:4px">'+esc(mmdd(x.date))+'　'+esc(x.what)+'</div>'+
       (x.reason?'<div style="font-size:14px;margin-top:6px">理由：'+esc(x.reason)+'</div>':'')+
       (x.qa?'<div class="apv-qa">'+esc(x.qa)+'</div>':'')+
       (x.warn?'<div class="apv-warn">⚠ '+esc(x.warn)+'</div>':'')+
-      '<div class="note" style="margin-top:6px">'+esc(x.stageName)+(x.at?'　申請 '+esc(x.at):'')+'</div>';
+      '<div class="note" style="margin-top:6px">'+esc(x.stageName)+(x.at?'　申請 '+esc(x.at):'')+'</div>'+
+      (x.sub?'<div class="note" style="margin-top:2px">本来の担当：'+esc(x.forName||'ほかの方')+' さん</div>':'');
   }
   function renderApprovals(){
-    var pend=apvPending(), doneN=apvList.length-pend.length;
+    var own=apvList.filter(function(x){return !x.sub;}), subs=apvList.filter(function(x){return x.sub;});
+    var pend=apvPending(), doneN=own.length-pend.length;
+    var cardOf=function(x,i){
+      if(x.res){
+        var r=APV_RES[x.res.kind]||APV_RES.gone;
+        return '<div class="apv-card '+r.cls+'"><div class="apv-res">'+r.icon+' '+esc(r.word)+'</div>'+
+           '<div style="font-weight:700">'+esc(x.name)+' さん</div><div style="font-size:14px">'+esc(mmdd(x.date))+'　'+esc(x.what)+'</div></div>';
+      }
+      return '<div class="apv-card" data-i="'+i+'" role="button" tabindex="0">'+apvDetail(x)+'<div class="apv-tap">'+(x.sub?'押して 代わりに承認・却下 ›':'押して 承認・却下・差し戻し ›')+'</div></div>';
+    };
     var h='<h1>✅ 承認待ち一覧</h1><p class="sub">カードを押すと、内容を見て 承認・却下・差し戻し ができます。押した結果は、そのカードの場所に残ります。</p>';
-    if(!apvList.length){
-      h+='<div class="club"><span class="none">承認待ちの申請はありません。</span></div>';
+    if(!own.length){
+      h+='<div class="club"><span class="none">'+(subs.length?'あなたの承認待ちの申請はありません。':'承認待ちの申請はありません。')+'</span></div>';
     }else{
       h+='<div class="apv-count">のこり <b>'+pend.length+'</b>件'+(doneN?'　／　済み '+doneN+'件':'')+'</div>';
-      apvList.forEach(function(x,i){
-        if(x.res){
-          var r=APV_RES[x.res.kind]||APV_RES.gone;
-          h+='<div class="apv-card '+r.cls+'"><div class="apv-res">'+r.icon+' '+esc(r.word)+'</div>'+
-             '<div style="font-weight:700">'+esc(x.name)+' さん</div><div style="font-size:14px">'+esc(mmdd(x.date))+'　'+esc(x.what)+'</div></div>';
-        }else{
-          h+='<div class="apv-card" data-i="'+i+'" role="button" tabindex="0">'+apvDetail(x)+'<div class="apv-tap">押して 承認・却下・差し戻し ›</div></div>';
-        }
-      });
+      apvList.forEach(function(x,i){ if(!x.sub) h+=cardOf(x,i); });
       if(!pend.length) h+='<div class="msg ok" style="margin-bottom:12px">✅ あなたの承認待ちは、すべて済みました。</div>';
       if(pend.length>=2) h+='<button id="a-bulk" style="background:#fff;color:#2e7d32;border:2px solid #2e7d32">のこり '+pend.length+'件を、まとめて承認する</button>';
       if(doneN) h+='<p class="note">※済みのカードは、この画面を閉じるか読み込み直すと消えます。あとから見る時は、事務局用ブックの「承認の履歴」をご覧ください。</p>';
+    }
+    if(subs.length){
+      // ほかの担当の1次承認待ち：担当の方がお休みの時などに、代わりに承認・却下できる（事務局の職員）
+      h+='<h2 style="margin-top:22px">ほかの担当の分（'+subs.filter(function(x){return !x.res;}).length+'件）</h2>'+
+         '<p class="sub">担当の方がお休みの時などに、代わりに承認・却下できます。代わりに押すと、本来の担当の方へLINEでお知らせします。</p>';
+      apvList.forEach(function(x,i){ if(x.sub) h+=cardOf(x,i); });
     }
     h+='<a class="card" href="'+VIEW_HTML+'?view=shinsei" style="text-decoration:none;margin-top:16px"><span class="cn">各種申請へ戻る</span><span class="ca">›</span></a>';
     h+=apvModalHtml();
@@ -636,9 +647,12 @@
     if(apvOpen<0||!apvList[apvOpen]||apvList[apvOpen].res) return '';
     var x=apvList[apvOpen], dis=apvBusy?' disabled':'';
     var h='<div class="apv-ov"><div class="apv-modal">'+apvDetail(x);
-    h+='<button id="m-ok" style="background:#2e7d32;margin-top:14px"'+dis+'>✅ 承認する</button>';
+    if(x.sub) h+='<div class="apv-qa" style="margin-top:10px">代わりの承認です。承認・却下すると、'+esc(x.forName||'本来の担当')+' さんへLINEでお知らせします。</div>';
+    h+='<button id="m-ok" style="background:#2e7d32;margin-top:14px"'+dis+'>✅ '+(x.sub?'代わりに承認する':'承認する')+'</button>';
     h+='<button id="m-ng" style="background:'+(apvNgArmed?'#c0392b;color:#fff':'#fff;color:#c0392b;border:2px solid #c0392b')+'"'+dis+'>'+(apvNgArmed?'もう一度押すと、却下します':'❌ 却下する')+'</button>';
-    if(apvRtOpen){
+    if(x.sub){
+      h+='<p class="note" style="margin-top:8px">※差し戻し（質問）は、本来の担当の方だけができます。</p>';
+    }else if(apvRtOpen){
       h+='<div class="field" style="margin-top:10px"><label>申請者に確認したいこと（質問）</label><textarea id="m-q" maxlength="400" placeholder="例：早退の理由を教えてください"></textarea></div>'+
          '<button id="m-rt-send" style="background:#1565c0"'+dis+'>↩ この質問を送って、差し戻す</button>';
     }else{
